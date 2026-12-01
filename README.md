@@ -93,3 +93,21 @@ npx wrangler deploy --secrets-file .env.production.json
 
 最後の正常更新から10分経つと「状態を取得できません」と表示します。GitHub 上の表示は画像キャッシュで遅れる場合があります。
 最近プレイしたゲームは、Cron がプレイ中のタイトルを確認した時点から表示できます。指定言語のゲーム名を Nintendo eショップから取得できないときは、取得元が返した名前を使います。
+
+## 最近遊んだゲーム API（オプション）
+
+履歴を使う場合は `npx wrangler d1 create nintendo-recent-games` で D1 を作成し、デプロイに使う `wrangler.jsonc` に次のバインディングを追加します。`database_id` にはコマンドが返した ID を指定します。
+
+```jsonc
+"d1_databases": [
+  {
+    "binding": "RECENT_GAMES_DB",
+    "database_name": "nintendo-recent-games",
+    "database_id": "<DATABASE_ID>"
+  }
+]
+```
+
+本番は `npx wrangler d1 migrations apply nintendo-recent-games --remote` を実行してから同じ Worker にデプロイします。ローカルで試す場合は `--local` でマイグレーションを適用し、Nintendo の取得元を設定して `npm run dev` で起動します。`/cdn-cgi/local/scheduled` を開くとローカルで Cron を実行できます。 [D1 マイグレーション](https://developers.cloudflare.com/d1/reference/migrations/) · [Cron のローカル検証](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/#testing-scheduled-handlers-in-local-development)
+
+`GET /api/recent-games` は最近観測した順に3タイトルを返します。`GET /api/recent-games?limit=5` のように1〜50件を指定できます。D1 を有効にすると、観測したゲーム名・累計プレイ時間・観測時刻を公開 API で取得できます。レスポンスの詳細は[設計書](docs/recent-games-api.md)を参照してください。

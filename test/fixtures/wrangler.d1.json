@@ -1,0 +1,11 @@
+{
+  "compatibility_date": "2026-11-24",
+  "d1_databases": [
+    {
+      "binding": "RECENT_GAMES_DB",
+      "database_name": "recent-games-test",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../../migrations"
+    }
+  ]
+}

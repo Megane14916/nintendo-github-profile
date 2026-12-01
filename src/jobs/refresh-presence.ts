@@ -4,7 +4,7 @@ import { fetchGameTitles, limitGameTitle } from '../nintendo/game-titles';
 import { loadCardAssets } from '../render/assets';
 import { readPresenceMetadata, writePresenceSnapshot } from '../storage/presence';
 import { PresenceError } from '../presence/error';
-import { createPresenceProvider } from '../presence/provider';
+import { observePresence } from '../presence/provider';
 
 export { PresenceError };
 
@@ -20,7 +20,11 @@ async function resolveLastPlayed(presence: GamePresence, previous?: LastPlayedGa
   return { title, titleId, titles, seenAt: presence.fetchedAt };
 }
 
-export async function refreshPresence(env: Bindings, scheduledTime?: number): Promise<string> {
+export async function refreshPresence(
+  env: Bindings,
+  scheduledTime?: number,
+  loadPresence = () => observePresence(env),
+): Promise<string> {
   const kv = env.PRESENCE_KV;
   if (!kv) throw new PresenceError('configuration', 'missing-setting');
   const previous = await readPresenceMetadata(kv).catch(() => {
@@ -29,12 +33,9 @@ export async function refreshPresence(env: Bindings, scheduledTime?: number): Pr
   if (scheduledTime !== undefined && previous && Date.parse(previous.refreshedAt) >= scheduledTime) {
     return previous.refreshedAt;
   }
-  const provider = createPresenceProvider(env);
-  if (!provider) throw new PresenceError('configuration', 'missing-setting');
-
-  const presence = await provider.getPresence();
+  const { presence, imageProxyOrigin } = await loadPresence();
   const [assets, lastPlayed] = await Promise.all([
-    loadCardAssets(presence, provider.imageProxyOrigin),
+    loadCardAssets(presence, imageProxyOrigin),
     resolveLastPlayed(presence, previous?.lastPlayed),
   ]);
   const refreshedAt = new Date().toISOString();

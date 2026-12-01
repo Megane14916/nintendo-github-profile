@@ -20,3 +20,9 @@ export function createPresenceProvider(env: Bindings = {}): PresenceProvider | u
   if (endpoint) return createNxapiAuthProvider(endpoint);
   if (source) throw new PresenceError('configuration', 'missing-setting');
 }
+
+export async function observePresence(env: Bindings) {
+  const provider = createPresenceProvider(env);
+  if (!provider) throw new PresenceError('configuration', 'missing-setting');
+  return { presence: await provider.getPresence(), imageProxyOrigin: provider.imageProxyOrigin };
+}
