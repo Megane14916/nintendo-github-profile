@@ -5,18 +5,9 @@ import { PresenceError } from './presence/error';
 import { observePresence } from './presence/provider';
 import { recordRecentGame } from './recent-games/storage';
 
-// KV metadata covers already-finished runs. This guard covers overlap in the same isolate.
+// KV metadata deduplicates card writes across isolates. This guard covers all jobs in this isolate.
 let refreshInProgress = false;
-
-async function refreshCard(env: Bindings, scheduledTime: number, loadPresence: () => ReturnType<typeof observePresence>) {
-  if (refreshInProgress) return;
-  refreshInProgress = true;
-  try {
-    await refreshPresence(env, scheduledTime, loadPresence);
-  } finally {
-    refreshInProgress = false;
-  }
-}
+let lastStartedTick = -Infinity;
 
 function logRefreshFailure(event: string, failure: unknown) {
   const safe = failure instanceof PresenceError ? failure : new PresenceError('storage', 'request-failed');
@@ -31,17 +22,25 @@ export default {
   async scheduled(controller, env) {
     controller.noRetry();
     const { scheduledTime } = controller;
-    let observation: ReturnType<typeof observePresence> | undefined;
-    const loadPresence = () => observation ??= observePresence(env);
-    const db = env.RECENT_GAMES_DB;
-    const [card, recentGames] = await Promise.allSettled([
-      refreshCard(env, scheduledTime, loadPresence),
-      db && loadPresence().then(({ presence }) => recordRecentGame(db, presence.game, scheduledTime)),
-    ]);
+    if (refreshInProgress || scheduledTime <= lastStartedTick) return;
+    refreshInProgress = true;
+    lastStartedTick = scheduledTime;
 
-    if (card.status === 'rejected') logRefreshFailure('presence_refresh_failed', card.reason);
-    if (recentGames.status === 'rejected') logRefreshFailure('recent_games_refresh_failed', recentGames.reason);
-    if (card.status === 'rejected') throw new Error('Presence refresh failed');
-    if (recentGames.status === 'rejected') throw new Error('Recent games refresh failed');
+    try {
+      let observation: ReturnType<typeof observePresence> | undefined;
+      const loadPresence = () => observation ??= observePresence(env);
+      const db = env.RECENT_GAMES_DB;
+      const [card, recentGames] = await Promise.allSettled([
+        refreshPresence(env, scheduledTime, loadPresence),
+        db && loadPresence().then(({ presence }) => recordRecentGame(db, presence.game, presence.fetchedAt)),
+      ]);
+
+      if (card.status === 'rejected') logRefreshFailure('presence_refresh_failed', card.reason);
+      if (recentGames.status === 'rejected') logRefreshFailure('recent_games_refresh_failed', recentGames.reason);
+      if (card.status === 'rejected') throw new Error('Presence refresh failed');
+      if (recentGames.status === 'rejected') throw new Error('Recent games refresh failed');
+    } finally {
+      refreshInProgress = false;
+    }
   },
 } satisfies ExportedHandler<Bindings>;

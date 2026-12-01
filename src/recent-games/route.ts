@@ -21,7 +21,8 @@ export const recentGamesRoute: Handler<{ Bindings: Bindings }> = async (c) => {
   }
 
   try {
-    return c.json({ items: await listRecentGames(db, limit) });
+    const items = await listRecentGames(db, limit);
+    return c.json({ items }, 200, { 'Cache-Control': 'public, max-age=60' });
   } catch {
     console.warn('recent_games_db_unavailable');
     return c.json({ error: 'recent_games_unavailable' }, 503);

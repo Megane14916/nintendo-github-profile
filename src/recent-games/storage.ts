@@ -7,7 +7,7 @@ interface RecentGameRow {
   lastObservedAtMs: number;
 }
 
-export async function recordRecentGame(db: D1Database, game: GamePresence['game'], scheduledTime: number) {
+export async function recordRecentGame(db: D1Database, game: GamePresence['game'], fetchedAt: string) {
   if (!game?.titleId) return;
 
   await db.prepare(`
@@ -15,10 +15,10 @@ export async function recordRecentGame(db: D1Database, game: GamePresence['game'
     VALUES (?, ?, ?, ?)
     ON CONFLICT (title_id) DO UPDATE SET
       title = excluded.title,
-      total_play_time_minutes = excluded.total_play_time_minutes,
+      total_play_time_minutes = COALESCE(excluded.total_play_time_minutes, recent_games.total_play_time_minutes),
       last_observed_at_ms = excluded.last_observed_at_ms
     WHERE excluded.last_observed_at_ms > recent_games.last_observed_at_ms
-  `).bind(game.titleId, game.title, game.totalPlayTimeMinutes, scheduledTime).run();
+  `).bind(game.titleId, game.title, game.totalPlayTimeMinutes, Date.parse(fetchedAt)).run();
 }
 
 export async function listRecentGames(db: D1Database, limit: number) {

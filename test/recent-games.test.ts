@@ -6,12 +6,12 @@ import offline from '../fixtures/offline.json';
 import playing from '../fixtures/playing.json';
 import app from '../src/index';
 import { recordRecentGame } from '../src/recent-games/storage';
-import worker from '../src/worker';
 import { memoryKv } from './helpers/memory-kv';
 
 const path = '/api/recent-games';
 const endpoint = 'https://presence.example.invalid/json';
 const now = Date.parse('2026-12-02T03:00:00.000Z');
+const iso = (time: number) => new Date(time).toISOString();
 const id = (value: number) => value.toString(16).padStart(16, '0');
 const titleId = id(1);
 const game = { ...playing.friend.presence.game, shopUri: 'https://ec.nintendo.com/apps/' + titleId };
@@ -21,6 +21,7 @@ const observation = {
 
 let platform: PlatformProxy<{ RECENT_GAMES_DB: D1Database }>;
 let migration: string[];
+let worker: typeof import('../src/worker').default;
 
 beforeAll(async () => {
   const sql = await readFile(new URL('../migrations/0001_create_recent_games.sql', import.meta.url), 'utf8');
@@ -33,11 +34,15 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  vi.resetModules();
+  worker = (await import('../src/worker')).default;
+  vi.setSystemTime(now);
   const db = platform.env.RECENT_GAMES_DB;
   await db.batch(migration.map((statement) => db.prepare(statement)));
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   await platform?.env.RECENT_GAMES_DB.exec('DROP TABLE IF EXISTS recent_games');
@@ -60,7 +65,7 @@ function mockPresence(getObservation: () => unknown = () => observation) {
 it('returns distinct titles newest first with a default of three and a caller-selected limit', async () => {
   const db = platform.env.RECENT_GAMES_DB;
   for (const [value, time] of [[2, now - 2], [1, now - 2], [3, now - 3], [4, now - 4]]) {
-    await recordRecentGame(db, { title: 'Game ' + value, titleId: id(value), totalPlayTimeMinutes: 6, imageUrl: null }, time);
+    await recordRecentGame(db, { title: 'Game ' + value, titleId: id(value), totalPlayTimeMinutes: 6, imageUrl: null }, iso(time));
   }
 
   const request = async (query = '') => (await app.request(path + query, {}, platform.env)).json();
@@ -68,38 +73,42 @@ it('returns distinct titles newest first with a default of three and a caller-se
   expect(await request('?limit=50')).toMatchObject({ items: [{ titleId: id(1) }, { titleId: id(2) }, { titleId: id(3) }, { titleId: id(4) }] });
 
   const replay = { title: 'Updated title', titleId: id(4), totalPlayTimeMinutes: null, imageUrl: 'https://private.invalid/image' };
-  await recordRecentGame(db, replay, now);
-  await recordRecentGame(db, { ...replay, title: 'Older title' }, now - 1);
-  await recordRecentGame(db, { ...replay, title: 'Duplicate tick' }, now);
+  await recordRecentGame(db, replay, iso(now));
+  await recordRecentGame(db, { ...replay, title: 'Older title', totalPlayTimeMinutes: 7 }, iso(now - 1));
+  await recordRecentGame(db, { ...replay, title: 'Duplicate observation' }, iso(now));
   expect(await request('?limit=1')).toEqual({ items: [{
-    titleId: id(4), title: 'Updated title', totalPlayTimeMinutes: null, lastObservedAt: new Date(now).toISOString(),
+    titleId: id(4), title: 'Updated title', totalPlayTimeMinutes: 6, lastObservedAt: iso(now),
   }] });
 });
 
 it('distinguishes disabled and empty history and rejects invalid limits', async () => {
   const disabled = await app.request(path);
   expect(disabled.status).toBe(404);
+  expect(disabled.headers.get('Cache-Control')).toBe('no-store');
   expect(await disabled.json()).toEqual({ error: 'recent_games_disabled' });
 
   const empty = await app.request(path, {}, platform.env);
   expect(empty.status).toBe(200);
-  expect(empty.headers.get('Cache-Control')).toBe('no-store');
+  expect(empty.headers.get('Cache-Control')).toBe('public, max-age=60');
   expect(await empty.json()).toEqual({ items: [] });
 
   for (const query of ['', '0', '-1', '51', '01', '3.0', '1e1', '%203', '3%0A', '1&limit=2']) {
     const invalid = await app.request(path + '?limit=' + query, {}, platform.env);
     expect(invalid.status).toBe(400);
+    expect(invalid.headers.get('Cache-Control')).toBe('no-store');
     expect(await invalid.json()).toEqual({ error: 'invalid_limit' });
   }
 });
 
-it('shares one upstream observation per tick and only records identified games in play', async () => {
+it('records fetch time and skips duplicate ticks, offline states and games without an ID', async () => {
   const kv = memoryKv();
   const env = { ...platform.env, PRESENCE_KV: kv, NXAPI_PRESENCE_URL: endpoint };
   let payload: unknown = observation;
   const fetch = mockPresence(() => payload);
 
-  await worker.scheduled(tick(), env);
+  const scheduledTime = now - 120_000;
+  await worker.scheduled(tick(scheduledTime), env);
+  await worker.scheduled(tick(scheduledTime), env);
   expect(kv.put).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.filter(([url]) => url.toString() === endpoint)).toHaveLength(1);
   payload = offline;
@@ -142,5 +151,6 @@ it('updates the card when D1 fails and serves a generic JSON error for reads', a
   });
   const response = await app.request(path, {}, env);
   expect(response.status).toBe(503);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
   expect(await response.json()).toEqual({ error: 'recent_games_unavailable' });
 });

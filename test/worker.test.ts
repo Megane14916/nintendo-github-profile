@@ -3,7 +3,6 @@ import offline from '../fixtures/offline.json';
 import playing from '../fixtures/playing.json';
 import app from '../src/index';
 import { PRESENCE_KEY, SNAPSHOT_MAX_AGE_MS } from '../src/storage/presence';
-import worker from '../src/worker';
 import { memoryKv } from './helpers/memory-kv';
 
 const now = Date.parse('2026-11-27T08:00:00.000Z');
@@ -14,7 +13,13 @@ function tick(scheduledTime = Date.now()) {
   return { scheduledTime, cron: '*/2 * * * *', noRetry: vi.fn() };
 }
 
-beforeEach(() => vi.setSystemTime(now));
+let worker: typeof import('../src/worker').default;
+
+beforeEach(async () => {
+  vi.resetModules();
+  worker = (await import('../src/worker')).default;
+  vi.setSystemTime(now);
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
