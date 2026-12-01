@@ -93,3 +93,42 @@ npx wrangler deploy --secrets-file .env.production.json
 
 最後の正常更新から10分経つと「状態を取得できません」と表示します。GitHub 上の表示は画像キャッシュで遅れる場合があります。
 最近プレイしたゲームは、Cron がプレイ中のタイトルを確認した時点から表示できます。指定言語のゲーム名を Nintendo eショップから取得できないときは、取得元が返した名前を使います。
+
+## 最近遊んだゲーム API（オプション）
+
+履歴を使う場合は `npx wrangler d1 create nintendo-recent-games` で D1 を作成し、デプロイに使う `wrangler.jsonc` に次のバインディングを追加します。`database_id` にはコマンドが返した ID を指定します。
+
+```jsonc
+"d1_databases": [
+  {
+    "binding": "RECENT_GAMES_DB",
+    "database_name": "nintendo-recent-games",
+    "database_id": "<DATABASE_ID>"
+  }
+]
+```
+
+本番は `npx wrangler d1 migrations apply nintendo-recent-games --remote` を実行してから同じ Worker にデプロイします。ローカルで試す場合は `--local` でマイグレーションを適用し、Nintendo の取得元を設定して `npm run dev` で起動します。`/cdn-cgi/local/scheduled` を開くとローカルで Cron を実行できます。 [D1 マイグレーション](https://developers.cloudflare.com/d1/reference/migrations/) · [Cron のローカル検証](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/#testing-scheduled-handlers-in-local-development)
+
+`GET /api/recent-games` は最近観測した順に3タイトルを返します。`GET /api/recent-games?limit=5` のように1〜50件を指定できます。D1 を有効にすると、ゲーム名・累計プレイ時間・観測時刻を公開 API で取得できます。ゲーム画像が未登録の場合や R2 を設定していない場合は `imageUrl` が `null` になります。 [API の設計書](docs/recent-games-api.md)
+
+プレイ時間を取得できないときは、D1 に保存した最後の値を使います。Nintendo 側で公開範囲を変更しても保存済みの時間は公開 API に残ります。公開を止める場合は D1 バインディングを外して再デプロイします。成功した一覧レスポンスは最大60秒キャッシュされます。 [Nintendo のプレイ記録と公開範囲](https://www.nintendo.com/jp/topics/article/d24c7f74-b7bd-11e7-8cda-063b7ac45a6d)
+
+### ゲーム画像を R2 から配信する（オプション）
+
+任天堂の共有ガイドラインは、ゲームからキャプチャーした映像やスクリーンショットを対象としています。公式の文書からは、Presence のカバー画像を R2 に永続保存し、ポートフォリオに再配信する許諾を確認できませんでした。第三者タイトルを含め、画像ごとに権利者の許諾またはその他の適法な根拠を確認できる場合に有効にしてください。 [任天堂の著作物利用ガイドライン](https://www.nintendo.co.jp/networkservice_guideline/ja/index.html) · [任天堂ウェブサイトポリシー](https://www.nintendo.com/jp/about_hp.html)
+
+1. D1 を設定し、`0002_add_recent_game_image_key.sql` までマイグレーションを適用します。
+2. `npx wrangler r2 bucket create nintendo-recent-games-images` で非公開バケットを作ります。公開 `r2.dev` URL とカスタムドメインは無効のまま使います。 [Workers から R2 を使う](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) · [R2 の公開アクセス設定](https://developers.cloudflare.com/r2/buckets/public-buckets/)
+3. デプロイに使う `wrangler.jsonc` に次のバインディングを追加します。
+
+```jsonc
+"r2_buckets": [
+  {
+    "binding": "RECENT_GAMES_IMAGES",
+    "bucket_name": "nintendo-recent-games-images"
+  }
+]
+```
+
+次回以降の Cron がプレイ中に取得できた画像を `games/{titleId}` に保存し、Worker の `GET /api/games/:titleId/image` から配信します。一覧の `imageUrl` は Worker を基準にしたパスです。画像 API の成功レスポンスは最大1日キャッシュされます。画像公開を止める場合は R2 バインディングを外して再デプロイし、保存済み画像の削除と利用先でのキャッシュ失効を扱います。
