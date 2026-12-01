@@ -5,7 +5,7 @@ import online from '../fixtures/online.json';
 import playing from '../fixtures/playing.json';
 import { CACHE_SECONDS, type Bindings } from './config';
 import { normalizePresence } from './presence/normalize';
-import { recentGamesRoute } from './recent-games/route';
+import { gameImageRoute, recentGamesRoute } from './recent-games/route';
 import { renderCard, resolveCardStyle } from './render/card';
 import { readPresenceSnapshot, SNAPSHOT_MAX_AGE_MS } from './storage/presence';
 
@@ -13,6 +13,7 @@ const fixtures = new Map<string, unknown>([['playing', playing], ['online', onli
 const app = new Hono<{ Bindings: Bindings }>();
 
 app.get('/api/recent-games', recentGamesRoute);
+app.get('/api/games/:titleId/image', gameImageRoute);
 
 function svgResponse(svg: string, cacheControl = 'no-store'): Response {
   return new Response(svg, {

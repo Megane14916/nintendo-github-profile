@@ -3,7 +3,7 @@ import app from './index';
 import { refreshPresence } from './jobs/refresh-presence';
 import { PresenceError } from './presence/error';
 import { observePresence } from './presence/provider';
-import { recordRecentGame } from './recent-games/storage';
+import { refreshRecentGames } from './recent-games/refresh';
 
 // KV metadata deduplicates card writes across isolates. This guard covers all jobs in this isolate.
 let refreshInProgress = false;
@@ -32,7 +32,7 @@ export default {
       const db = env.RECENT_GAMES_DB;
       const [card, recentGames] = await Promise.allSettled([
         refreshPresence(env, scheduledTime, loadPresence),
-        db && loadPresence().then(({ presence }) => recordRecentGame(db, presence.game, presence.fetchedAt)),
+        db && loadPresence().then((observed) => refreshRecentGames(db, env.RECENT_GAMES_IMAGES, observed)),
       ]);
 
       if (card.status === 'rejected') logRefreshFailure('presence_refresh_failed', card.reason);

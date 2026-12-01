@@ -33,9 +33,9 @@ export async function refreshPresence(
   if (scheduledTime !== undefined && previous && Date.parse(previous.refreshedAt) >= scheduledTime) {
     return previous.refreshedAt;
   }
-  const { presence, imageProxyOrigin } = await loadPresence();
+  const { presence, imageProxyOrigin, loadGameImage } = await loadPresence();
   const [assets, lastPlayed] = await Promise.all([
-    loadCardAssets(presence, imageProxyOrigin),
+    loadCardAssets(presence, imageProxyOrigin, loadGameImage),
     resolveLastPlayed(presence, previous?.lastPlayed),
   ]);
   const refreshedAt = new Date().toISOString();

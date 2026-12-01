@@ -5,6 +5,7 @@ interface RecentGameRow {
   title: string;
   totalPlayTimeMinutes: number | null;
   lastObservedAtMs: number;
+  imageKey: string | null;
 }
 
 export async function recordRecentGame(db: D1Database, game: GamePresence['game'], fetchedAt: string) {
@@ -21,10 +22,16 @@ export async function recordRecentGame(db: D1Database, game: GamePresence['game'
   `).bind(game.titleId, game.title, game.totalPlayTimeMinutes, Date.parse(fetchedAt)).run();
 }
 
+export async function linkRecentGameImage(db: D1Database, titleId: string, key: string) {
+  await db.prepare(`
+    UPDATE recent_games SET image_key = ? WHERE title_id = ? AND image_key IS NULL
+  `).bind(key, titleId).run();
+}
+
 export async function listRecentGames(db: D1Database, limit: number) {
   const { results } = await db.prepare(`
     SELECT title_id AS titleId, title, total_play_time_minutes AS totalPlayTimeMinutes,
-      last_observed_at_ms AS lastObservedAtMs
+      last_observed_at_ms AS lastObservedAtMs, image_key AS imageKey
     FROM recent_games
     ORDER BY last_observed_at_ms DESC, title_id ASC
     LIMIT ?
